@@ -135,4 +135,4 @@ Easycode32, il suo help e le etichette reali usate per il reverse engineering no
 
 ## Licenza
 
-MIT (vedi `LICENSE`). Easycode32 ed Eidos sono marchi dei rispettivi proprietari; questo progetto non è affiliato a Eidos.
+MIT (vedi `LICENSE`). I font DejaVu in `web/test/` hanno la loro licenza (`web/test/DejaVu-LICENSE.txt`). Easycode32 ed Eidos sono marchi dei rispettivi proprietari; questo progetto non è affiliato a Eidos.
