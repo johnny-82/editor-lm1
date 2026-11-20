@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor LM1</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">L1</span><div><strong>Editor LM1</strong><small id="docName">nuova.LM1</small></div></div>
+
+  <nav class="tools">
+    <div class="group">
+      <button data-act="new" title="Nuova etichetta">Nuova</button>
+      <button data-act="open" title="Apri .LM1 (Ctrl+O)">Apri</button>
+      <button data-act="save" class="primary" title="Salva .LM1 (Ctrl+S)">Salva</button>
+      <button data-act="saveas" title="Salva con nome (Ctrl+Maiusc+S)">Salva come…</button>
+      <button data-act="usb" title="Copia etichetta e font utente su chiavetta (o in una cartella)">Su chiavetta…</button>
+    </div>
+    <div class="group">
+      <button data-act="undo" title="Annulla (Ctrl+Z)" aria-label="Annulla">↶</button>
+      <button data-act="redo" title="Ripeti (Ctrl+Y)" aria-label="Ripeti">↷</button>
+    </div>
+    <div class="group insert">
+      <span class="glabel">Inserisci</span>
+      <button data-tool="text" title="Testo: clicca sull'etichetta">T Testo</button>
+      <button data-tool="hline" title="Linea orizzontale">─ Linea</button>
+      <button data-tool="vline" title="Linea verticale">│ Linea</button>
+      <button data-tool="box" title="Riquadro">▢ Riquadro</button>
+      <button data-tool="image" title="Immagine / logo">▣ Immagine</button>
+      <button data-tool="barcode" title="Codice a barre">||| Barcode</button>
+    </div>
+    <div class="group">
+      <button data-act="zoomout" aria-label="Riduci">−</button>
+      <span id="zoomLabel" class="zoom">100%</span>
+      <button data-act="zoomin" aria-label="Ingrandisci">+</button>
+      <button data-act="fit" title="Adatta alla finestra">Adatta</button>
+    </div>
+    <div class="group">
+      <button data-act="grid" class="active" title="Griglia 1 mm">Griglia</button>
+      <button data-act="snap" class="active" title="Aggancia alla griglia (Alt durante il trascinamento per disattivare)">Aggancio</button>
+      <button data-act="colors" class="active" title="Colori per tipo di dato (spento = anteprima di stampa)">Colori dati</button>
+    </div>
+    <div class="group">
+      <button data-act="png" title="Esporta PNG a 300 dpi">PNG</button>
+      <button data-act="print" title="Stampa con la stampante di sistema">Stampa</button>
+    </div>
+  </nav>
+</header>
+
+<main class="layout">
+  <aside class="side left">
+    <section>
+      <h2>Pagina</h2>
+      <div id="page"></div>
+    </section>
+    <section>
+      <h2>Font caricati <span class="badge" id="fontCount">0</span></h2>
+      <div id="fonts"></div>
+    </section>
+    <section class="grow">
+      <h2>Oggetti <span class="badge" id="layerCount">0</span></h2>
+      <ul id="layers" class="layers"></ul>
+    </section>
+  </aside>
+
+  <section class="center">
+    <div id="workspace" class="workspace">
+      <canvas id="canvas"></canvas>
+    </div>
+    <details id="sourcePanel" class="source">
+      <summary>Sequenze ASCII (CSE Eidos) <span id="cursorPos" class="cursor"></span></summary>
+      <div id="source" class="mono"></div>
+    </details>
+  </section>
+
+  <aside class="side right">
+    <section>
+      <h2>Proprietà</h2>
+      <div id="props"></div>
+    </section>
+    <section>
+      <h2>Anteprima dati</h2>
+      <label class="field"><span>Data di produzione</span><input type="date" id="previewDate"></label>
+      <div id="operator"></div>
+      <div class="legend">
+        <span><i style="background:#000"></i>fisso</span>
+        <span><i style="background:#1a4fd6"></i>automatico</span>
+        <span><i style="background:#c62828"></i>operatore</span>
+      </div>
+    </section>
+    <section>
+      <h2>Controlli <span class="badge warn" id="warnCount" hidden></span></h2>
+      <div id="warnings"></div>
+    </section>
+  </aside>
+</main>
+
+<div id="toasts"></div>
+<div id="printArea"></div>
+<div class="dropzone">Rilascia qui il file .LM1 o un'immagine</div>
+<datalist id="fontList"></datalist>
+<input type="file" id="fileInput" accept=".lm1,.LM1,.lm2,.lm3,.lm4" hidden>
+<input type="file" id="imageInput" accept="image/*" hidden>
+
+<script src="js/lm1.js"></script>
+<script src="js/userfonts.js"></script>
+<script src="js/barcode.js"></script>
+<script src="js/render.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

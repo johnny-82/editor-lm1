@@ -1,0 +1,9 @@
+# Repository pubblico: solo l'editor web e la documentazione.
+# Tutto il resto (Easycode32 originale, help estratto, font commerciali,
+# etichette reali dei clienti, bitmap) resta solo in locale.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/index.html
+!/web/
