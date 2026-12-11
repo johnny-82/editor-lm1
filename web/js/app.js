@@ -67,6 +67,7 @@
     for (const it of doc.items) if (it.wbmp) wbmpStore.set(it.id, it.wbmp);
     return JSON.stringify({
       items: doc.items, w: doc.width8, l: doc.length8, o: doc.orient, p8: doc.pitch8, p10: doc.pitch10, pr: doc.prints,
+      ht: Object.fromEntries(Object.entries(doc.images).filter(([, m]) => m.srcCanvas).map(([k, m]) => [k, htOf(m)])),
     }, noBmp);
   }
   function pushUndo() {
@@ -80,6 +81,11 @@
     const s = JSON.parse(snap);
     Object.assign(state.doc, { items: s.items, width8: s.w, length8: s.l, orient: s.o, pitch8: s.p8, pitch10: s.p10, prints: s.pr });
     for (const it of state.doc.items) if (wbmpStore.has(it.id)) it.wbmp = wbmpStore.get(it.id);
+    for (const [k, m] of Object.entries(state.doc.images)) {
+      if (!m.srcCanvas) continue;
+      m.ht = (s.ht && s.ht[k]) || m.ht;
+      m.dirty = true;
+    }
     for (const id of [...state.sel]) if (!byId(id)) state.sel.delete(id);
     invalidateImages();
     refreshAll();
@@ -87,6 +93,27 @@
   function undo() { if (!state.undo.length) return; state.redo.push(snapshot()); restore(state.undo.pop()); }
   function redo() { if (!state.redo.length) return; state.undo.push(snapshot()); restore(state.redo.pop()); }
   function invalidateImages() { for (const img of Object.values(state.doc.images)) if (img.bits) img.display = null; }
+
+  // ------------------------------------------------------------------ resa delle immagini
+  // impostazioni di retinatura (Dither.DEFAULTS) di un'immagine caricata in questa sessione
+  const htOf = img => Object.assign({}, Dither.DEFAULTS, img.ht);
+  const imageDots = it => [it.w, it.h].map(v => Math.max(1, Math.round(v * Render.DOTS_PER_UNIT)));
+
+  // Il retino dipende dalla misura di stampa: l'anteprima si rifà quando cambiano misura o impostazioni
+  function refreshPreviews() {
+    const byImg = new Map();
+    for (const it of state.doc.items) {
+      const img = it.type === 'image' && state.doc.images[LM1.imageKey(it.path)];
+      if (img && img.srcCanvas) byImg.set(img, it);
+    }
+    for (const [img, it] of byImg) {
+      const [Wd, Hd] = imageDots(it), ht = htOf(img);
+      const key = JSON.stringify([Wd, Hd, ht]);
+      if (img.display && img.displayKey === key) continue;
+      img.display = Render.dotsPreview(img.srcCanvas, Wd, Hd, ht);
+      img.displayKey = key;
+    }
+  }
 
   // ------------------------------------------------------------------ documento
   async function openBuffer(buf, name, handle) {
@@ -148,13 +175,13 @@
       if (it.type !== 'image') continue;
       const img = doc.images[LM1.imageKey(it.path)];
       if (!img) continue;
-      const Wd = Math.round(it.w * Render.DOTS_PER_UNIT), Hd = Math.round(it.h * Render.DOTS_PER_UNIT);
+      const [Wd, Hd] = imageDots(it);
       const rot = doc.orient === 1 || doc.orient === 3;
       const expBw = rot ? Hd : Wd, expBh = rot ? Wd : Hd;
       const sizeChanged = !img.bits || Math.abs(img.bw - expBw) > 1 || Math.abs(img.bh - expBh) > 1;
       if (img.dirty || sizeChanged || img.orient !== undefined && img.orient !== doc.orient) {
         const src = img.srcCanvas || img.display || Render.bitmapToDisplay(img, img.orient ?? doc.orient);
-        const r = Render.displayToBitmap(src, Wd, Hd, doc.orient, img.threshold || 128);
+        const r = Render.displayToBitmap(src, Wd, Hd, doc.orient, img.srcCanvas ? htOf(img) : undefined);
         Object.assign(img, r, { comp: null, dirty: false, display: null });
       }
       img.orient = doc.orient;
@@ -239,6 +266,7 @@
 
   function draw() {
     if (!state.doc) return;
+    refreshPreviews();
     const cv = $('#canvas');
     const dpr = window.devicePixelRatio || 1;
     const s = state.zoom * dpr;
@@ -463,8 +491,7 @@
       let base = file.name.replace(/\.[^.]*$/, '').toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 8) || 'LOGO';
       let name = base, n = 1;
       while (state.doc.images[name] && !(replaceItem && LM1.imageKey(replaceItem.path) === name)) name = base.slice(0, 6) + (n++);
-      const img = { name, srcCanvas: c, srcW: c.width, srcH: c.height, ppmX: 11812, ppmY: 11812, p10: 1, p11: 0, threshold: 128, dirty: true, px: 0, py: 0 };
-      img.display = thresholdPreview(c, 128);
+      const img = { name, srcCanvas: c, srcW: c.width, srcH: c.height, ppmX: 11812, ppmY: 11812, p10: 1, p11: 0, dirty: true, px: 0, py: 0 };
       state.doc.images[name] = img;
       if (replaceItem) {
         pushUndo();
@@ -479,23 +506,6 @@
       }
     };
     im.src = url;
-  }
-
-  function thresholdPreview(src, thr) {
-    const c = document.createElement('canvas');
-    c.width = src.width; c.height = src.height;
-    const g = c.getContext('2d');
-    g.drawImage(src, 0, 0);
-    const id = g.getImageData(0, 0, c.width, c.height);
-    const d = id.data;
-    for (let k = 0; k < d.length; k += 4) {
-      const lum = 0.299 * d[k] + 0.587 * d[k + 1] + 0.114 * d[k + 2];
-      const v = 255 - (255 - lum) * d[k + 3] / 255;
-      const on = v < thr;
-      d[k] = d[k + 1] = d[k + 2] = 0; d[k + 3] = on ? 255 : 0;
-    }
-    g.putImageData(id, 0, 0);
-    return c;
   }
 
   // ------------------------------------------------------------------ comandi
@@ -660,6 +670,27 @@
     }
   }
 
+  // campi "Resa" di un'immagine: modalità, soglia o grandezza del punto, luminosità, contrasto
+  function halftoneFields(img) {
+    const ht = htOf(img);
+    const set = (k, v) => change(() => { img.ht = Object.assign(htOf(img), { [k]: v }); img.dirty = true; });
+    const slider = (label, k, min, max) => {
+      const i = el('input', { type: 'range', min, max, value: ht[k], title: 'Doppio clic: valore iniziale' });
+      i.addEventListener('change', () => set(k, +i.value));
+      i.addEventListener('dblclick', () => { i.value = Dither.DEFAULTS[k]; set(k, Dither.DEFAULTS[k]); });
+      return field(label, i);
+    };
+    const mode = el('select', { 'data-k': 'ht-mode' }, Object.entries(Dither.MODES).map(([v, l]) => el('option', { value: v, selected: v === ht.mode }, l)));
+    mode.addEventListener('change', () => { set('mode', mode.value); renderProps(); });
+    return [
+      field('Resa', mode),
+      ht.mode === 'soglia'
+        ? slider('Soglia bianco/nero', 'threshold', 20, 235)
+        : field('Punto del retino', seg([[1, '1×1 (fine)'], [2, '2×2 (robusto)']], ht.dot, v => { set('dot', v); renderProps(); })),
+      el('div', { class: 'row2' }, slider('Luminosità', 'bright', -100, 100), slider('Contrasto', 'contrast', -100, 100)),
+    ];
+  }
+
   function renderProps(valuesOnly) {
     const box = $('#props');
     const objs = selected();
@@ -786,11 +817,6 @@
       append(box, field('Spessore (mm)', numInput(it.th / 10, v => change(() => { it.th = Math.max(1, Math.min(99, Math.round(v * 10))); }), 0.1, 0.1)));
     } else if (it.type === 'image') {
       const img = state.doc.images[LM1.imageKey(it.path)];
-      const thr = el('input', { type: 'range', min: 20, max: 235, value: img?.threshold || 128 });
-      thr.addEventListener('change', () => {
-        if (!img || !img.srcCanvas) return;
-        change(() => { img.threshold = +thr.value; img.display = thresholdPreview(img.srcCanvas, img.threshold); img.dirty = true; });
-      });
       const rep = el('input', { type: 'file', accept: 'image/*', style: 'display:none' });
       rep.addEventListener('change', () => rep.files[0] && loadImageFile(rep.files[0], it));
       append(box, 
@@ -803,7 +829,7 @@
       const keep = el('input', { type: 'checkbox', checked: true });
       append(box, el('label', { class: 'check' }, keep, el('span', {}, 'Mantieni proporzioni')),
         check('Negativo (reverse)', it.reverse === '1', v => change(() => { it.reverse = v ? '1' : '0'; })),
-        img && img.srcCanvas ? field('Soglia bianco/nero', thr) : null,
+        ...(img && img.srcCanvas ? halftoneFields(img) : [img ? el('p', { class: 'empty' }, 'Per cambiare sfumature o dimensioni con la resa migliore, ricarica l\'originale con «Sostituisci immagine…»: nel file .LM1 restano solo i punti in bianco e nero.') : null]),
         el('button', { type: 'button', onclick: () => rep.click() }, 'Sostituisci immagine…'), rep);
     } else if (it.type === 'barcode') {
       const T = Barcode.TYPES[it.bctype];

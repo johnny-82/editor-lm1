@@ -121,34 +121,29 @@
     return cv;
   }
 
-  // Rasterizza un canvas sorgente (verso video) in bit di stampa W×H punti.
-  function displayToBitmap(srcCanvas, Wd, Hd, orient, threshold = 128) {
-    const tmp = makeCanvas(Wd, Hd);
-    const g = tmp.getContext('2d');
+  // Retina un canvas sorgente a Wd×Hd punti di stampa (verso video): 1 = nero.
+  // opts: vedi Dither.DEFAULTS
+  function canvasToDots(srcCanvas, Wd, Hd, opts) {
+    const g = makeCanvas(Wd, Hd).getContext('2d');
     g.fillStyle = '#fff'; g.fillRect(0, 0, Wd, Hd);
+    g.imageSmoothingQuality = 'high';
     g.drawImage(srcCanvas, 0, 0, Wd, Hd);
-    const px = g.getImageData(0, 0, Wd, Hd).data;
-    const rot = orient === 1 || orient === 3;
-    const bw = rot ? Hd : Wd, bh = rot ? Wd : Hd;
-    const rowBytes = Math.ceil(bw / 8);
-    const bits = new Uint8Array(rowBytes * bh);
-    for (let ry = 0; ry < bh; ry++) {
-      for (let rx = 0; rx < bw; rx++) {
-        let dx, dy;
-        switch (orient) {
-          case 3: dx = Wd - 1 - ry; dy = rx; break;
-          case 1: dx = ry; dy = Hd - 1 - rx; break;
-          case 2: dx = Wd - 1 - rx; dy = Hd - 1 - ry; break;
-          default: dx = rx; dy = ry;
-        }
-        const k = (dy * Wd + dx) * 4;
-        const lum = 0.299 * px[k] + 0.587 * px[k + 1] + 0.114 * px[k + 2];
-        const alpha = px[k + 3] / 255;
-        const v = 255 - (255 - lum) * alpha;
-        if (v < threshold) bits[ry * rowBytes + (rx >> 3)] |= 0x80 >> (rx & 7);
-      }
-    }
-    return { bits, bw, bh };
+    return Dither.toDots(Dither.luminance(g.getImageData(0, 0, Wd, Hd).data, Wd * Hd), Wd, Hd, opts);
+  }
+
+  // Rasterizza un canvas sorgente (verso video) in bit di stampa W×H punti.
+  function displayToBitmap(srcCanvas, Wd, Hd, orient, opts) {
+    return Dither.packBits(canvasToDots(srcCanvas, Wd, Hd, opts), Wd, Hd, orient);
+  }
+
+  // Anteprima a video degli stessi punti che andranno in stampa (nero su trasparente)
+  function dotsPreview(srcCanvas, Wd, Hd, opts) {
+    const on = canvasToDots(srcCanvas, Wd, Hd, opts);
+    const cv = makeCanvas(Wd, Hd), g = cv.getContext('2d');
+    const id = g.createImageData(Wd, Hd);
+    for (let i = 0; i < on.length; i++) id.data[i * 4 + 3] = on[i] ? 255 : 0;
+    g.putImageData(id, 0, 0);
+    return cv;
   }
 
   function makeCanvas(w, h) {
@@ -363,7 +358,7 @@
     const cv = makeCanvas(Wd, Hd);
     const g = cv.getContext('2d');
     drawText(g, it, x => X(x) - bx, y => Y(y) - by, sc, ctx, black);
-    const r = displayToBitmap(cv, Wd, Hd, doc.orient, 128);
+    const r = displayToBitmap(cv, Wd, Hd, doc.orient);
     const DW = W * 12, DH = H * 12;
     let px, py;
     switch (doc.orient) {
@@ -415,7 +410,9 @@
     if (img && (img.display || img.bits)) {
       if (!img.display) img.display = bitmapToDisplay(img, doc.orient);
       g.save();
-      g.imageSmoothingEnabled = false;
+      // rimpicciolita a video: si media, altrimenti i retini fanno effetto moiré
+      g.imageSmoothingEnabled = pw < img.display.width * 0.9;
+      g.imageSmoothingQuality = 'high';
       if (it.reverse === '1') {
         g.fillStyle = '#000'; g.fillRect(px, py, pw, ph);
         g.globalCompositeOperation = 'destination-out';
@@ -495,7 +492,7 @@
   }
 
   root.Render = {
-    render, tokenize, AUTO_CODES, COLORS, bitmapToDisplay, displayToBitmap, makeCanvas, textMetrics,
+    render, tokenize, AUTO_CODES, COLORS, bitmapToDisplay, displayToBitmap, dotsPreview, makeCanvas, textMetrics,
     lineRects, rasterizeText, styleOf, clearMetrics: () => metricCache.clear(), CAP, LINE, ASC, NARROW, DOTS_PER_UNIT, FONT_STACK,
   };
 })(typeof self !== 'undefined' ? self : this);

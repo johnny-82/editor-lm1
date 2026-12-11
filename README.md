@@ -13,6 +13,10 @@ Le etichette e i font restano sul PC: non vengono mai inviati al server.
 - **Modifica**: clicca un oggetto per selezionarlo e trascinalo per spostarlo. Shift+clic aggiunge
   alla selezione, oppure trascina un riquadro di selezione. Con la maniglia arancione
   ridimensioni linee, riquadri e immagini. Le frecce spostano di 0,1 mm (con Shift di 1 mm).
+- **Sfumature**: per ogni immagine caricata si sceglie la resa (soglia, diffusione Atkinson o Floyd–Steinberg,
+  retino ordinato), il punto 1×1 o 2×2, luminosità e contrasto. I colori diventano toni di grigio. Nel file restano
+  solo i punti: per ridimensionare bene dopo la riapertura va ricaricata l'immagine originale.
+  `web/test/prova_sfumature/` contiene un'etichetta di prova per scegliere la resa sulla propria stampante.
 - **Inserisci**: testo, linee, riquadri, immagini (PNG/JPG, convertite in bianco e nero a 12 punti/mm),
   dati automatici (data, scadenza +N giorni) e dati operatore.
 - **Salva**: produce un `.LM1` con checksum valido. Con Chrome/Edge sovrascrive direttamente il file aperto.
@@ -115,6 +119,9 @@ Ad esempio `|#06|#02|#07|#0220|#08` dà `20/11/2026`: il "20" dopo `|#02` è tes
   fissi al momento del salvataggio.
 
 ## Limiti noti
+
+- Immagini e Easycode32: il programma cerca i file delle immagini (anche se la bitmap è già nel `.LM1`) nella sua cartella
+  di lavoro, es. `C:\TH-LAB`. Se mancano propone di ricrearli o segnala un errore: non salvare l'etichetta in quel caso.
 
 - Font di sistema: la bitmap generata dal browser differisce di 2–3 punti (≈0,2 mm) da quella di Easycode, e i dati
   automatici dentro un testo con font di sistema restano fissi al valore del momento del salvataggio (come nell'originale).

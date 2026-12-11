@@ -15,7 +15,7 @@ window.runSelfTest = async function () {
   // 4) aggiunge un'immagine generata
   const c = document.createElement('canvas'); c.width = 120; c.height = 60;
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 120, 60); g.fillStyle = '#000'; g.font = 'bold 40px sans-serif'; g.fillText('OK', 20, 45);
-  doc.images['TESTIMG'] = { name: 'TESTIMG', srcCanvas: c, srcW: 120, srcH: 60, ppmX: 11812, ppmY: 11812, p10: 1, p11: 0, threshold: 128, dirty: true, px: 0, py: 0 };
+  doc.images['TESTIMG'] = { name: 'TESTIMG', srcCanvas: c, srcW: 120, srcH: 60, ppmX: 11812, ppmY: 11812, p10: 1, p11: 0, dirty: true, px: 0, py: 0 };
   doc.items.push({ id: 'n3', type: 'image', rot: 1, x: 150, y: 200, w: 160, h: 80, reverse: '0', path: 'TESTIMG.BMP' });
   await prepareImagesForSave();
   const bytes = await LM1.serialize(doc);
