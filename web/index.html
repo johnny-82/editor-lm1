@@ -13,8 +13,8 @@
   <nav class="tools">
     <div class="group">
       <button data-act="new" title="Nuova etichetta">Nuova</button>
-      <button data-act="open" title="Apri .LM1 (Ctrl+O)">Apri</button>
-      <button data-act="save" class="primary" title="Salva .LM1 (Ctrl+S)">Salva</button>
+      <button data-act="open" title="Apri .LM1 o .LMT (Ctrl+O)">Apri</button>
+      <button data-act="save" class="primary" title="Salva (Ctrl+S)">Salva</button>
       <button data-act="saveas" title="Salva con nome (Ctrl+Maiusc+S)">Salva come…</button>
       <button data-act="usb" title="Copia etichetta e font utente su chiavetta (o in una cartella)">Su chiavetta…</button>
     </div>
@@ -66,6 +66,7 @@
   </aside>
 
   <section class="center">
+    <div id="pages" class="pages"></div>
     <div id="workspace" class="workspace">
       <canvas id="canvas"></canvas>
     </div>
@@ -99,9 +100,9 @@
 
 <div id="toasts"></div>
 <div id="printArea"></div>
-<div class="dropzone">Rilascia qui il file .LM1 o un'immagine</div>
+<div class="dropzone">Rilascia qui il file .LM1, .LMT o un'immagine</div>
 <datalist id="fontList"></datalist>
-<input type="file" id="fileInput" accept=".lm1,.LM1,.lm2,.lm3,.lm4" hidden>
+<input type="file" id="fileInput" accept=".lm1,.LM1,.lmt,.LMT,.lm2,.lm3,.lm4" hidden>
 <input type="file" id="imageInput" accept="image/*" hidden>
 
 <script src="js/lm1.js"></script>

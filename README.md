@@ -9,7 +9,7 @@ Apri `web/index.html` con Chrome, Edge o Firefox (basta il doppio clic, non serv
 il repository su un hosting statico in HTTPS (ad esempio GitHub Pages): l'`index.html` nella radice porta all'editor.
 Le etichette e i font restano sul PC: non vengono mai inviati al server.
 
-- **Apri**: scegli o trascina un file `.LM1`. Le immagini incorporate (bollini CE e simili) si vedono.
+- **Apri**: scegli o trascina un file `.LM1` o `.LMT`. Le immagini incorporate (bollini CE e simili) si vedono.
 - **Modifica**: clicca un oggetto per selezionarlo e trascinalo per spostarlo. Shift+clic aggiunge
   alla selezione, oppure trascina un riquadro di selezione. Con la maniglia arancione
   ridimensioni linee, riquadri e immagini. Le frecce spostano di 0,1 mm (con Shift di 1 mm).
@@ -19,7 +19,9 @@ Le etichette e i font restano sul PC: non vengono mai inviati al server.
   `web/test/prova_sfumature/` contiene un'etichetta di prova per scegliere la resa sulla propria stampante.
 - **Inserisci**: testo, linee, riquadri, immagini (PNG/JPG, convertite in bianco e nero a 12 punti/mm),
   dati automatici (data, scadenza +N giorni) e dati operatore.
-- **Salva**: produce un `.LM1` con checksum valido. Con Chrome/Edge sovrascrive direttamente il file aperto.
+- **Più pagine**: con «+ Pagina» l'etichetta diventa Multitesto (fino a 4 pagine, per le stampanti Swing) e si salva
+  come `.LMT`. Il passo è comune a tutte le pagine; i dati operatore con lo stesso identificatore pure.
+- **Salva**: produce un `.LM1` (o `.LMT`) con checksum valido. Con Chrome/Edge sovrascrive direttamente il file aperto.
 - **Altro**: annulla/ripeti illimitati, duplica (Ctrl+D), allineamenti multipli, anteprima con una data
   scelta, valori di prova per i dati operatore, controlli (oggetti fuori area, sequenze non riconosciute),
   sequenze ASCII CSE modificabili a mano, esportazione PNG a 300 dpi e stampa con la stampante di sistema.
@@ -46,6 +48,7 @@ node web/test/roundtrip.js web/test      # oppure una cartella con le proprie et
 |---|---|
 | 0x000 | `^mono2000\r\n0324` (oppure `^mono2008` per le etichette UTF-8) |
 | 0x013 | u16 passo di stampa, in 1/8 mm |
+| 0x015 | u8 numero di stampe per passata (in un `.LMT` è il numero di pagine) |
 | 0x032 | u16 larghezza etichetta, in 1/8 mm |
 | 0x034 | u16 lunghezza etichetta, in 1/8 mm |
 | 0x03E | u8 orientamento: 0=0°, 1=90°, 2=180°, 3=270° |
@@ -71,6 +74,10 @@ Le coordinate sono in 0,1 mm, con l'origine al centro dell'etichetta e la Y vers
 | `^W` + `^Ufile.ttf,Nome-Stile;…` | tabella dei font utente (TTF caricati sulla stampante); il nome è Famiglia-Stile dalla tabella `name` del TTF |
 | `^/stampe,passo,…` | numero di stampe e passo (0,1 mm) |
 | `^k px,py,bw,bh,ppmX,ppmY,len,srcW,srcH,NOME,1,0` | bitmap a 12 punti/mm nel verso di stampa; px,py = posizione in punti. Con NOME vuoto è il testo di un font di sistema già disegnato (uno per testo, nell'ordine): la stampante stampa quella |
+
+Etichette a più pagine (`.LMT`, Multitesto): un file LM1 completo per pagina, ciascuno seguito da `0D 0A 04`. Il byte 0x15
+di ogni pagina è il numero di pagine e il checksum della prima copre l'intero file. Quel byte da solo non basta a
+riconoscere un `.LMT`: in un `.LM1` normale può valere 4 perché la stampante fa 4 stampe per passata.
 
 Codici a barre (verificati con Easycode32 su `barcode.lm1`):
 

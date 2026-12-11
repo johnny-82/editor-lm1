@@ -17,7 +17,10 @@
 
   const PAD = 30; // margine del canvas (righelli)
   const state = {
-    doc: null,
+    pages: [],        // pagine del file: una per i .LM1, fino a 4 per i .LMT
+    page: 0,
+    get doc() { return this.pages[this.page] || null; }, // pagina in modifica
+    set doc(d) { this.pages = [d]; this.page = 0; },
     fileName: 'nuova.LM1',
     fileHandle: null,
     zoom: 1,          // px per 0,1 mm
@@ -46,6 +49,7 @@
   const r1 = v => Math.round(v * 10) / 10;
   const byId = id => state.doc.items.find(i => i.id === id);
   const selected = () => [...state.sel].map(byId).filter(Boolean);
+  const allItems = () => state.pages.flatMap(d => d.items);
   const isObj = it => ['text', 'line', 'image', 'barcode', 'raw'].includes(it.type);
 
   // append che ignora null/false (per i campi facoltativi)
@@ -63,12 +67,20 @@
   const noBmp = (k, v) => (k === 'wbmp' ? undefined : v);
   const clone = o => JSON.parse(JSON.stringify(o, noBmp));
   const wbmpStore = new Map();
+  // pagine già viste (chiave uid): l'undo può riportare in vita una pagina eliminata
+  const pageStore = new Map();
   function snapshot() {
-    const { doc } = state;
-    for (const it of doc.items) if (it.wbmp) wbmpStore.set(it.id, it.wbmp);
+    for (const it of allItems()) if (it.wbmp) wbmpStore.set(it.id, it.wbmp);
     return JSON.stringify({
-      items: doc.items, w: doc.width8, l: doc.length8, o: doc.orient, p8: doc.pitch8, p10: doc.pitch10, pr: doc.prints,
-      ht: Object.fromEntries(Object.entries(doc.images).filter(([, m]) => m.srcCanvas).map(([k, m]) => [k, htOf(m)])),
+      page: state.page,
+      pages: state.pages.map(doc => {
+        if (!doc.uid) doc.uid = LM1.newId();
+        pageStore.set(doc.uid, doc);
+        return {
+          uid: doc.uid, items: doc.items, w: doc.width8, l: doc.length8, o: doc.orient, p8: doc.pitch8, p10: doc.pitch10, pr: doc.prints, n: doc.copies,
+          ht: Object.fromEntries(Object.entries(doc.images).filter(([, m]) => m.srcCanvas).map(([k, m]) => [k, htOf(m)])),
+        };
+      }),
     }, noBmp);
   }
   function pushUndo() {
@@ -79,21 +91,25 @@
     updateTitle();
   }
   function restore(snap) {
-    const s = JSON.parse(snap);
-    Object.assign(state.doc, { items: s.items, width8: s.w, length8: s.l, orient: s.o, pitch8: s.p8, pitch10: s.p10, prints: s.pr });
-    for (const it of state.doc.items) if (wbmpStore.has(it.id)) it.wbmp = wbmpStore.get(it.id);
-    for (const [k, m] of Object.entries(state.doc.images)) {
-      if (!m.srcCanvas) continue;
-      m.ht = (s.ht && s.ht[k]) || m.ht;
-      m.dirty = true;
-    }
+    const { page, pages } = JSON.parse(snap);
+    state.pages = pages.map(s => {
+      const doc = Object.assign(pageStore.get(s.uid), { items: s.items, width8: s.w, length8: s.l, orient: s.o, pitch8: s.p8, pitch10: s.p10, prints: s.pr, copies: s.n });
+      for (const it of doc.items) if (wbmpStore.has(it.id)) it.wbmp = wbmpStore.get(it.id);
+      for (const [k, m] of Object.entries(doc.images)) {
+        if (!m.srcCanvas) continue;
+        m.ht = (s.ht && s.ht[k]) || m.ht;
+        m.dirty = true;
+      }
+      return doc;
+    });
+    state.page = page;
     for (const id of [...state.sel]) if (!byId(id)) state.sel.delete(id);
     invalidateImages();
     refreshAll();
   }
   function undo() { if (!state.undo.length) return; state.redo.push(snapshot()); restore(state.undo.pop()); }
   function redo() { if (!state.redo.length) return; state.undo.push(snapshot()); restore(state.redo.pop()); }
-  function invalidateImages() { for (const img of Object.values(state.doc.images)) if (img.bits) img.display = null; }
+  function invalidateImages() { for (const doc of state.pages) for (const img of Object.values(doc.images)) if (img.bits) img.display = null; }
 
   // ------------------------------------------------------------------ resa delle immagini
   // impostazioni di retinatura (Dither.DEFAULTS) di un'immagine caricata in questa sessione
@@ -119,8 +135,9 @@
   // ------------------------------------------------------------------ documento
   async function openBuffer(buf, name, handle) {
     try {
-      const doc = await LM1.parse(buf);
-      state.doc = doc;
+      const pages = await LM1.parsePages(buf);
+      state.pages = pages; state.page = 0;
+      pageStore.clear();
       state.fileName = name;
       state.fileHandle = handle || null;
       state.sel.clear();
@@ -129,8 +146,8 @@
       state.operator = {}; state.operOpen = null;
       fitZoom();
       refreshAll();
-      const raw = doc.items.filter(i => i.type === 'raw').length;
-      toast(`Aperto ${name}` + (raw ? ` — ${raw} oggetti conservati come sequenza grezza` : ''));
+      const raw = allItems().filter(i => i.type === 'raw').length;
+      toast(`Aperto ${name}` + (pages.length > 1 ? ` — ${pages.length} pagine` : '') + (raw ? ` — ${raw} oggetti conservati come sequenza grezza` : ''));
     } catch (e) {
       console.error(e);
       toast('Impossibile aprire il file: ' + e.message, 'err');
@@ -150,7 +167,7 @@
   async function openFile() {
     if (window.showOpenFilePicker) {
       try {
-        const [h] = await showOpenFilePicker({ types: [{ description: 'Etichetta LM1', accept: { 'application/octet-stream': ['.lm1', '.LM1'] } }] });
+        const [h] = await showOpenFilePicker({ types: [{ description: 'Etichetta LM1 o LMT', accept: { 'application/octet-stream': ['.lm1', '.LM1', '.lmt', '.LMT'] } }] });
         const f = await h.getFile();
         return openBuffer(await f.arrayBuffer(), f.name, h);
       } catch (e) { if (e.name === 'AbortError') return; }
@@ -158,8 +175,8 @@
     $('#fileInput').click();
   }
 
-  async function prepareImagesForSave() {
-    const { doc } = state;
+  async function prepareImagesForSave() { for (const doc of state.pages) prepareImages(doc); }
+  function prepareImages(doc) {
     doc.userFontFiles = Object.fromEntries([...UserFonts.fonts.values()].map(f => [f.name, f.file]));
     // testi con font di sistema: la stampante stampa la bitmap che Easycode allega (^k senza nome)
     const rctx = { d: state.date, sep: state.sep, operator: state.operator };
@@ -200,11 +217,17 @@
     }
   }
 
+  // nome del file, con l'estensione giusta per il numero di pagine
+  const fileExt = () => (state.pages.length > 1 ? '.LMT' : '.LM1');
+  const labelName = () => state.fileName.replace(/\.[^.]*$/, '') + fileExt();
+
   async function saveFile(saveAs) {
     if (!state.doc) return;
     await prepareImagesForSave();
-    const bytes = await LM1.serialize(state.doc);
-    let name = state.fileName.replace(/\.[^.]*$/, '') + '.LM1';
+    const bytes = await LM1.serializePages(state.pages);
+    const name = labelName();
+    // se è cambiato il tipo (LM1 <-> LMT) non si sovrascrive il file aperto: avrebbe l'estensione sbagliata
+    if (state.fileHandle && /\.lmt$/i.test(state.fileHandle.name) !== state.pages.length > 1) saveAs = true;
     if (!saveAs && state.fileHandle && state.fileHandle.createWritable) {
       try {
         const w = await state.fileHandle.createWritable();
@@ -215,7 +238,7 @@
     }
     if (window.showSaveFilePicker) {
       try {
-        const h = await showSaveFilePicker({ suggestedName: name, types: [{ description: 'Etichetta LM1', accept: { 'application/octet-stream': ['.LM1'] } }] });
+        const h = await showSaveFilePicker({ suggestedName: name, types: [{ description: 'Etichetta ' + fileExt().slice(1), accept: { 'application/octet-stream': [fileExt()] } }] });
         const w = await h.createWritable();
         await w.write(bytes); await w.close();
         state.fileHandle = h; state.fileName = h.name; state.dirty = false; updateTitle();
@@ -223,7 +246,7 @@
       } catch (e) { if (e.name === 'AbortError') return; }
     }
     download(new Blob([bytes], { type: 'application/octet-stream' }), name);
-    state.dirty = false; updateTitle();
+    state.fileName = name; state.dirty = false; updateTitle();
   }
 
   function download(blob, name) {
@@ -233,23 +256,27 @@
   }
 
   // rendering ad alta risoluzione (12 punti/mm = risoluzione della testina)
-  function renderPrintCanvas(dotsPerMm = 12) {
+  function renderPrintCanvas(dotsPerMm, doc) {
     const cv = document.createElement('canvas');
-    Render.render(cv, state.doc, { scale: dotsPerMm / 10, date: state.date, sep: state.sep, colors: false, grid: 0, operator: state.operator });
+    Render.render(cv, doc, { scale: dotsPerMm / 10, date: state.date, sep: state.sep, colors: false, grid: 0, operator: state.operator });
     return cv;
   }
   function exportPng() {
-    renderPrintCanvas(12).toBlob(b => download(b, state.fileName.replace(/\.[^.]*$/, '') + '.png'));
+    const base = state.fileName.replace(/\.[^.]*$/, '');
+    state.pages.forEach((doc, k) => renderPrintCanvas(12, doc).toBlob(b => download(b, base + (state.pages.length > 1 ? '-' + (k + 1) : '') + '.png')));
   }
   function printLabel() {
-    const { W, H } = LM1.displaySize(state.doc);
-    const url = renderPrintCanvas(24).toDataURL('image/png');
     const pa = $('#printArea');
     pa.innerHTML = '';
-    pa.append(el('img', { src: url, style: `width:${W}mm;height:${H}mm` }));
+    let css = '';
+    state.pages.forEach((doc, k) => {
+      const { W, H } = LM1.displaySize(doc);
+      pa.append(el('img', { src: renderPrintCanvas(24, doc).toDataURL('image/png'), style: `width:${W}mm;height:${H}mm;page:pag${k}` }));
+      css += `@page pag${k} { size: ${W}mm ${H}mm; margin: 0 }\n`;
+    });
     let st = $('#pageStyle');
     if (!st) { st = el('style', { id: 'pageStyle' }); document.head.append(st); }
-    st.textContent = `@page { size: ${W}mm ${H}mm; margin: 0 }`;
+    st.textContent = css;
     setTimeout(() => window.print(), 50);
   }
 
@@ -517,14 +544,35 @@
     state.sel.clear();
     refreshAll();
   }
-  function copySel() { state.clip = selected().map(clone); }
-  function paste(offset = 20) {
+  function copySel() {
+    state.clip = selected().map(clone);
+    state.clipDoc = state.doc;
+    state.clipImages = {}; // anche le immagini: si può incollare in un'altra pagina
+    for (const it of state.clip) if (it.type === 'image') {
+      const key = LM1.imageKey(it.path), img = state.doc.images[key];
+      if (img) state.clipImages[key] = { img, orient: img.orient ?? state.doc.orient };
+    }
+  }
+  // Porta nella pagina corrente l'immagine di un oggetto copiato; se il nome è già preso da un'altra, la rinomina
+  function pasteImage(it) {
+    const key = LM1.imageKey(it.path), src = state.clipImages[key], { images } = state.doc;
+    if (!src) return;
+    const same = img => img === src.img || (img.srcCanvas ? img.srcCanvas === src.img.srcCanvas
+      : !src.img.srcCanvas && !!img.comp && !!src.img.comp && img.comp.length === src.img.comp.length && img.comp.every((b, i) => b === src.img.comp[i]));
+    let name = key, n = 1;
+    while (images[name] && !same(images[name])) name = key.slice(0, 6) + (n++);
+    if (!images[name]) images[name] = Object.assign({}, src.img, { name, orient: src.orient });
+    if (name !== key) it.path = name + '.BMP';
+  }
+  // nella stessa pagina la copia è un po' spostata, in un'altra resta nella stessa posizione
+  function paste(offset = state.clipDoc === state.doc ? 20 : 0) {
     if (!state.clip || !state.clip.length) return;
     pushUndo();
     state.sel.clear();
     for (const o of state.clip) {
       const c = clone(o);
       c.id = LM1.newId();
+      if (c.type === 'image') pasteImage(c);
       if (c.type === 'line') { c.x1 += offset; c.x2 += offset; c.y1 -= offset; c.y2 -= offset; }
       else if (c.x !== undefined) { c.x += offset; c.y -= offset; }
       state.doc.items.push(c);
@@ -581,14 +629,67 @@
     refreshAll();
   }
 
+  // ------------------------------------------------------------------ pagine (.LMT)
+  function showPage(k) {
+    if (k < 0 || k >= state.pages.length) return;
+    state.page = k;
+    state.sel.clear();
+    state.pendingImage = null;
+    setTool(null);
+    fitZoom();
+    refreshAll();
+  }
+  // Modifica l'elenco delle pagine: il passo, comune a tutte, cresce o cala in proporzione
+  function editPages(fn) {
+    pushUndo();
+    const before = state.pages.length, k = fn(state.pages), n = state.pages.length;
+    if (n !== before) for (const d of state.pages) {
+      d.pitch8 = Math.round(d.pitch8 * n / before);
+      if (d.pitch10) d.pitch10 = Math.round(d.pitch10 * n / before);
+      d.copies = n;
+      if (d.prints) d.prints = n;
+    }
+    showPage(k);
+  }
+  function addPage(copy) {
+    if (state.pages.length >= LM1.MAX_PAGES) return;
+    const at = state.page + 1, first = state.pages.length === 1, prints = state.doc.copies;
+    editPages(p => { p.splice(at, 0, LM1.newPageFrom(p[at - 1], copy)); return at; });
+    if (first) toast(`Con più pagine l'etichetta si salva come .LMT (solo stampanti Swing)${prints > 1 ? `: le ${prints} stampe per passata diventano una per pagina` : ''}`);
+  }
+  function movePage(dir) {
+    const k = state.page, j = k + dir;
+    if (j < 0 || j >= state.pages.length) return;
+    editPages(p => { [p[k], p[j]] = [p[j], p[k]]; return j; });
+  }
+  function deletePage() {
+    if (state.pages.length < 2) return;
+    const k = state.page;
+    editPages(p => { p.splice(k, 1); return Math.min(k, p.length - 1); });
+  }
+  function renderPages() {
+    const box = $('#pages'), n = state.pages.length;
+    box.innerHTML = '';
+    const btn = (label, title, onclick, disabled) => el('button', { type: 'button', title, 'aria-label': title, disabled, onclick }, label);
+    if (n > 1) append(box, el('span', { class: 'glabel' }, 'Pagina'), seg(state.pages.map((d, k) => [k, String(k + 1), 'Pagina ' + (k + 1)]), state.page, showPage));
+    append(box, btn('+ Pagina', 'Aggiunge una pagina vuota (etichetta Multitesto .LMT, massimo 4 pagine)', () => addPage(false), n >= LM1.MAX_PAGES));
+    append(box, btn('Duplica pagina', 'Aggiunge una copia di questa pagina', () => addPage(true), n >= LM1.MAX_PAGES));
+    if (n > 1) append(box,
+      btn('◀', 'Sposta la pagina prima', () => movePage(-1), state.page === 0),
+      btn('▶', 'Sposta la pagina dopo', () => movePage(1), state.page === n - 1),
+      btn('Elimina pagina', 'Elimina questa pagina', deletePage));
+  }
+
   // ------------------------------------------------------------------ pannelli
   function updateTitle() {
-    document.title = (state.dirty ? '• ' : '') + state.fileName + ' — Editor LM1';
-    $('#docName').textContent = state.fileName + (state.dirty ? ' •' : '');
+    const name = /\.lmt$/i.test(state.fileName) === state.pages.length > 1 ? state.fileName : labelName();
+    document.title = (state.dirty ? '• ' : '') + name + ' — Editor LM1';
+    $('#docName').textContent = name + (state.dirty ? ' •' : '');
   }
 
   function refreshAll() {
     draw();
+    renderPages();
     renderPage();
     renderLayers();
     renderProps();
@@ -627,6 +728,9 @@
   function renderPage() {
     const d = state.doc, p = $('#page');
     p.innerHTML = '';
+    // stampe per passata: il dato che conta è nell'intestazione, la riga ^/ lo ripete (in certi file è a zero)
+    const copies = numInput(d.copies, v => change(() => { d.copies = Math.max(1, Math.min(255, Math.round(v))); if (d.prints) d.prints = d.copies; }), 1, 1);
+    if (state.pages.length > 1) { copies.disabled = true; copies.value = state.pages.length; copies.title = 'Con più pagine: una stampa per pagina'; }
     const ORI = [[0, '0°'], [1, '90°'], [2, '180°'], [3, '270°']];
     p.append(
       el('div', { class: 'row2' },
@@ -634,8 +738,8 @@
         field('Lunghezza (mm)', numInput(d.length8 / 8, v => change(() => { d.length8 = Math.round(v * 8); invalidateImages(); fitZoom(); }), 0.5, 5))),
       field('Orientamento di stampa', seg(ORI, d.orient, v => change(() => { d.orient = v; for (const img of Object.values(d.images)) { if (img.bits && !img.display) img.display = Render.bitmapToDisplay(img, img.orient ?? d.orient); img.orient = img.orient ?? d.orient; img.dirty = true; } fitZoom(); renderPage(); }))),
       el('div', { class: 'row2' },
-        field('Passo (mm)', numInput((d.pitch10 || d.pitch8 * 1.25) / 10, v => change(() => { d.pitch10 = Math.round(v * 10); d.pitch8 = Math.round(v * 8); }), 1, 1)),
-        field('N. stampe', numInput(d.prints ?? 1, v => change(() => { d.prints = Math.max(1, Math.round(v)); }), 1, 1))),
+        field('Passo (mm)', numInput((d.pitch10 || d.pitch8 * 1.25) / 10, v => change(() => { for (const g of state.pages) { g.pitch10 = Math.round(v * 10); g.pitch8 = Math.round(v * 8); } }), 1, 1)),
+        field('N. stampe', copies)),
       el('div', { class: 'meta' },
         `Formato ${d.magic} · testo ${d.utf8 ? 'UTF-8' : 'Windows-1252'} · ${d.datacod ? 'tabella codifiche data inclusa' : 'senza tabella codifiche'}`),
     );
@@ -919,7 +1023,7 @@
   }
 
   function usedUserFonts() {
-    const names = [...new Set(state.doc.items.filter(LM1.isUserFontText).map(it => it.winFont))];
+    const names = [...new Set(allItems().filter(LM1.isUserFontText).map(it => it.winFont))];
     const ok = [], missing = [];
     for (const n of names) {
       const f = UserFonts.fonts.get(n);
@@ -938,15 +1042,15 @@
   async function copyToUsb() {
     if (!state.doc) return;
     await prepareImagesForSave();
-    const bytes = await LM1.serialize(state.doc);
-    const label = state.fileName.replace(/\.[^.]*$/, '') + '.LM1';
+    const bytes = await LM1.serializePages(state.pages);
+    const label = labelName();
     const { ok, missing } = usedUserFonts();
     if (missing.length && !confirm('Questi font utente non sono caricati nell\'editor e non verranno copiati:\n' + missing.join('\n') + '\n\nContinuare con la sola etichetta?')) return;
     const files = [{ name: label, data: bytes }, ...ok.map(f => ({ name: f.file, data: new Uint8Array(f.data) }))];
     if (await writeFiles(files) && ok.length) {
       setTimeout(() => toast('Ricorda: i font vanno caricati nella memoria della stampante dal suo menu (una volta sola).'), 3200);
     }
-    if (label.replace(/\.LM1$/, '').length > 8) setTimeout(() => toast('Nota: le stampanti Eidos con floppy gestiscono nomi di max 8 caratteri.'), 6400);
+    if (label.replace(/\.LM.$/, '').length > 8) setTimeout(() => toast('Nota: le stampanti Eidos con floppy gestiscono nomi di max 8 caratteri.'), 6400);
   }
 
   // apre la scelta di un file .ttf/.otf e lo carica nell'editor
@@ -1012,7 +1116,7 @@
     const list = [...UserFonts.fonts.values()].sort((a, b) => a.name.localeCompare(b.name));
     $('#fontCount').textContent = list.length;
     if (!list.length) append(box, el('p', { class: 'empty' }, 'Nessun font caricato. Aggiungi un file .ttf per usarlo come font utente della stampante o come font di sistema.'));
-    const used = new Set(state.doc.items.filter(LM1.isUserFontText).map(it => it.winFont));
+    const used = new Set(allItems().filter(LM1.isUserFontText).map(it => it.winFont));
     let tot = 0;
     const ul = el('ul', { class: 'fontlist' });
     for (const f of list) {
@@ -1097,7 +1201,7 @@
   // campi dell'etichetta, uno per identificatore (o per descrizione, se senza indice)
   function operFieldMap() {
     const map = new Map();
-    for (const it of state.doc.items) for (const f of LM1.operFields(operText(it))) if (!map.has(f.key)) map.set(f.key, f);
+    for (const it of allItems()) for (const f of LM1.operFields(operText(it))) if (!map.has(f.key)) map.set(f.key, f);
     return new Map([...map].sort(([a], [b]) => (a < b ? -1 : 1)));
   }
   const cleanDesc = s => (s || '').replace(/[\\|\r\n]/g, '').trim();
@@ -1123,7 +1227,7 @@
   // Modifica un campo in tutti i testi e barcode in cui compare
   function editOper(key, patch) {
     change(() => {
-      for (const it of state.doc.items) {
+      for (const it of allItems()) {
         const prop = it.type === 'text' ? 'text' : it.type === 'barcode' ? 'data' : null;
         if (prop) it[prop] = LM1.mapOper(it[prop], f => (f.key === key ? Object.assign(f, patch) : null));
       }
@@ -1188,9 +1292,13 @@
     if (out.length) w.push('Fuori dall\'area di stampa: ' + out.slice(0, 4).join(', ') + (out.length > 4 ? '…' : ''));
     const raw = d.items.filter(i => i.type === 'raw');
     if (raw.length) w.push(raw.length + ' sequenze non interpretate (conservate invariate).');
+    if (state.pages.length > 1) {
+      const len = state.pages.reduce((n, g) => n + g.length8, 0) / 8;
+      if (len > d.pitch8 / 8) w.push(`Le pagine sono lunghe ${r1(len)} mm in tutto, più del passo (${r1(d.pitch8 / 8)} mm): aumentalo.`);
+    }
     for (const it of d.items) if (it.type === 'image' && !d.images[LM1.imageKey(it.path)]) w.push('Immagine senza bitmap incorporata: ' + it.path.split(/[\\/]/).pop());
     for (const it of d.items) if (it.type === 'text') for (const l of it.text.split('\n')) for (const sg of Render.tokenize(l)) if (sg.kind === 'auto' && !Render.AUTO_CODES[sg.code]) w.push(`Dato automatico #${sg.code} non ancora decodificato: anteprima approssimata.`);
-    const opers = d.items.flatMap(it => LM1.operFields(operText(it)));
+    const opers = allItems().flatMap(it => LM1.operFields(operText(it)));
     const byKey = new Map();
     for (const f of opers) {
       const sig = [f.len, f.opt, f.desc].join(), first = byKey.get(f.key);
@@ -1202,7 +1310,7 @@
       if (/\|[#*]/.test(it.text)) w.push(`"${itemLabel(it)}": con un font di sistema i dati automatici/operatore vengono stampati con il valore del momento del salvataggio.`);
       if (!fontAvailable(it.winFont)) w.push(`Font "${it.winFont}" non installato su questo PC: anteprima e stampa userebbero Arial.`);
     }
-    const userUsed = [...new Set(d.items.filter(LM1.isUserFontText).map(it => it.winFont))];
+    const userUsed = [...new Set(allItems().filter(LM1.isUserFontText).map(it => it.winFont))];
     for (const n of userUsed) {
       if (!UserFonts.has(n)) w.push(`Font utente "${n}" non caricato nell'editor: anteprima approssimata.`);
     }
@@ -1273,9 +1381,9 @@
       document.body.classList.remove('dropping');
       const f = ev.dataTransfer.files[0];
       if (!f) return;
-      if (/\.lm\d$/i.test(f.name)) openBuffer(await f.arrayBuffer(), f.name);
+      if (/\.lm[\dt]$/i.test(f.name)) openBuffer(await f.arrayBuffer(), f.name);
       else if (f.type.startsWith('image/') && state.doc) loadImageFile(f);
-      else toast('Trascina un file .LM1 o un\'immagine', 'err');
+      else toast('Trascina un file .LM1, .LMT o un\'immagine', 'err');
     });
 
     window.addEventListener('keydown', ev => {
@@ -1292,6 +1400,7 @@
       else if (mod && ev.key.toLowerCase() === 'a') { ev.preventDefault(); state.doc.items.filter(isObj).forEach(i => state.sel.add(i.id)); refreshSelection(); }
       else if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); deleteSel(); }
       else if (ev.key === 'Escape') { state.tool = null; state.sel.clear(); document.querySelectorAll('[data-tool]').forEach(b => b.classList.remove('active')); refreshSelection(); }
+      else if (ev.key === 'PageUp' || ev.key === 'PageDown') { ev.preventDefault(); showPage(state.page + (ev.key === 'PageDown' ? 1 : -1)); }
       else if (ev.key.startsWith('Arrow')) {
         ev.preventDefault();
         const st = ev.shiftKey ? 10 : 1;
@@ -1318,5 +1427,5 @@
     if (q.get('sel')) { const it = state.doc.items.filter(isObj)[+q.get('sel')]; if (it) { state.sel.add(it.id); refreshSelection(); } }
     if (q.get('src')) { $('#sourcePanel').open = true; renderSource(); }
   });
-  window.__app = { state, openBuffer, refreshAll, saveFile, prepareImagesForSave, copyToUsb, systemToUser };
+  window.__app = { state, openBuffer, refreshAll, saveFile, showPage, prepareImagesForSave, copyToUsb, systemToUser };
 })();

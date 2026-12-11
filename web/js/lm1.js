@@ -4,6 +4,7 @@
  * Struttura del file (ricostruita per reverse engineering):
  *   0x000  header di 0x150 byte ("^mono2000\r\n0324..." + parametri pagina)
  *          0x13 u16  passo di stampa       (1/8 mm)
+ *          0x15 u8   numero di stampe per passata (in un .LMT: numero di pagine)
  *          0x32 u16  larghezza etichetta   (1/8 mm)
  *          0x34 u16  lunghezza etichetta   (1/8 mm)
  *          0x3E u8   orientamento pagina   (0=0°, 1=90°, 2=180°, 3=270°)
@@ -193,6 +194,7 @@
       magic,
       checksumStored: dv.getUint16(0x150, true),
       pitch8: dv.getUint16(0x13, true),
+      copies: d[0x15],
       width8: dv.getUint16(0x32, true),
       length8: dv.getUint16(0x34, true),
       orient: d[0x3E],
@@ -217,6 +219,7 @@
     }
     let eot = d.indexOf(0x04, p);
     if (eot < 0) eot = d.length;
+    doc.end = Math.min(eot + 1, d.length); // dove finisce l'etichetta, immagini comprese
     const bodyBytes = d.subarray(p, eot);
     // UTF-8 se il file lo dichiara (^f minuscolo / marcatore UTF8-LABEL / ^mono2008)
     const probe = decode(bodyBytes);
@@ -280,6 +283,7 @@
         q = lineEnd + 2 + clen;
         skipW4();
       }
+      doc.end = q;
     }
     const winTexts = doc.items.filter(isWinText);
     winTexts.forEach((it, k) => {
@@ -287,6 +291,60 @@
       if (bmp) it.wbmp = Object.assign(bmp, { sig: serializeObject(it), orient: doc.orient });
     });
     return doc;
+  }
+
+  // ---------- file a più pagine (Multitesto, .LMT) ----------
+  // Le pagine sono file LM1 completi, uno dopo l'altro, ciascuno seguito da CR LF 0x04.
+  // Il checksum della prima copre tutto il file, quello delle altre la sola pagina.
+  const PAGE_END = Uint8Array.of(0x0D, 0x0A, 0x04);
+  const MAX_PAGES = 4;
+  const checksum = (d) => {
+    let sum = 0;
+    for (let k = 0; k < d.length; k++) if (k !== 0x150 && k !== 0x151) sum += d[k];
+    return sum & 0xFFFF;
+  };
+
+  // Legge un .LM1 o un .LMT: restituisce sempre l'elenco delle pagine
+  async function parsePages(buffer) {
+    const d = new Uint8Array(buffer);
+    const pages = [];
+    let off = 0;
+    for (;;) {
+      const doc = await parse(d.subarray(off));
+      if (off) doc.checksumOk = checksum(d.subarray(off, off + doc.end)) === doc.checksumStored;
+      pages.push(doc);
+      const end = off + doc.end;
+      if (!PAGE_END.every((b, k) => d[end + k] === b)) break;
+      off = end + PAGE_END.length;
+      if (decode(d.subarray(off, off + 5)) !== '^mono') break;
+    }
+    return pages;
+  }
+
+  async function serializePages(pages) {
+    if (pages.length === 1) return serialize(pages[0]);
+    const parts = [];
+    for (const doc of pages) parts.push(await serialize(doc, pages.length), PAGE_END);
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0;
+    for (const p of parts) { out.set(p, o); o += p.length; }
+    const sum = checksum(out);
+    out[0x150] = sum & 0xFF; out[0x151] = sum >> 8;
+    return out;
+  }
+
+  // Nuova pagina con le impostazioni di un'altra: vuota, o copia completa
+  function newPageFrom(doc, withObjects) {
+    const items = doc.items.filter(it => withObjects || it.type === 'meta').map(it => {
+      const { wbmp, ...rest } = it;
+      const c = JSON.parse(JSON.stringify(rest));
+      c.id = newId();
+      if (wbmp) c.wbmp = wbmp;
+      return c;
+    });
+    const images = {};
+    if (withObjects) for (const [k, img] of Object.entries(doc.images)) images[k] = Object.assign({}, img);
+    return Object.assign({}, doc, { uid: undefined, header: doc.header.slice(), items, images, textBitmaps: [], userFonts: (doc.userFonts || []).slice(), tail: null, checksumOk: true });
   }
 
   const isWinText = it => it.type === 'text' && it.flags && it.flags[1] === '5';
@@ -317,10 +375,12 @@
   }
 
   // ---------- scrittura del file ----------
-  async function serialize(doc) {
+  // pages: numero di pagine, se il documento è una pagina di un .LMT
+  async function serialize(doc, pages) {
     const header = doc.header.slice();
     const hv = new DataView(header.buffer);
     hv.setUint16(0x13, doc.pitch8, true);
+    header[0x15] = pages || doc.copies;
     hv.setUint16(0x32, doc.width8, true);
     hv.setUint16(0x34, doc.length8, true);
     header[0x3E] = doc.orient;
@@ -335,7 +395,7 @@
       if (it.type === 'meta') {
         if (it.src[0].startsWith('^/') && doc.prints !== undefined) {
           const f = it.src[0].slice(2).split(',');
-          f[0] = fmt(doc.prints, 5); f[1] = fmt(doc.pitch10, 5);
+          f[0] = fmt(pages && doc.prints ? pages : doc.prints, 5); f[1] = fmt(doc.pitch10, 5);
           it.src[0] = '^/' + f.join(',');
         }
         return it.src.join('\r\n');
@@ -386,7 +446,7 @@
     return {
       header, magic: '^mono2000', checksumOk: true,
       pitch8: Math.round((lengthMm + 20) * 8), width8: widthMm * 8, length8: lengthMm * 8, orient,
-      datacod: null, utf8: false, bodyEndsWithCRLF: true, prints: 1, pitch10: (lengthMm + 20) * 10,
+      datacod: null, utf8: false, bodyEndsWithCRLF: true, copies: 1, prints: 1, pitch10: (lengthMm + 20) * 10,
       images: {}, textBitmaps: [], userFonts: [], tail: null,
       items: [
         { id: newId(), type: 'meta', src: ['^t0000,0000,0000,0000,0000,0000,0000,0000,0000,0000,0000,0000'] },
@@ -417,7 +477,7 @@
   // fn(campo) restituisce il campo modificato, o null per lasciarlo com'è
   const mapOper = (text, fn) => text.replace(OPER_RE, (...m) => { const f = fn(operField(m)); return f ? operString(f) : m[0]; });
 
-  const LM1 = { OPER_RE, operField, operFields, operString, mapOper, isWinText, isUserFontText, parse, serialize, newDocument, displaySize, imageKey, serializeObject, parseObject, encode, decode, fmt, newId, inflate, deflate };
+  const LM1 = { OPER_RE, operField, operFields, operString, mapOper, isWinText, isUserFontText, parse, serialize, parsePages, serializePages, newPageFrom, MAX_PAGES, newDocument, displaySize, imageKey, serializeObject, parseObject, encode, decode, fmt, newId, inflate, deflate };
   if (typeof module !== 'undefined' && module.exports) module.exports = LM1;
   else root.LM1 = LM1;
 })(typeof self !== 'undefined' ? self : this);
