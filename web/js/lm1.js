@@ -12,7 +12,7 @@
  *   [opz.] "DATACOD.COD,NNNNN," + NNNNN byte di tabella codifiche data
  *          corpo: comandi CSE Eidos in ASCII separati da CR LF
  *          0x04 (EOT)
- *   [opz.] "^W4\r\n" + per ogni immagine "^k...\r\n" + bitmap 1bpp compressa zlib
+ *   [opz.] per ogni immagine "^W4\r\n" + "^k...\r\n" + bitmap 1bpp compressa zlib
  *
  * Unità del corpo: 0,1 mm, origine al centro dell'etichetta, Y verso l'alto.
  */
@@ -260,7 +260,9 @@
       doc.tail = d.slice(eot + 1);
       let q = eot + 1;
       const W4 = '^W4\r\n';
-      if (decode(d.subarray(q, q + 5)) === W4) q += 5;
+      // Easycode scrive "^W4" davanti a ogni immagine (le prime versioni dell'editor solo davanti alla prima)
+      const skipW4 = () => { if (decode(d.subarray(q, q + W4.length)) === W4) q += W4.length; };
+      skipW4();
       while (q < d.length && d[q] === 0x5E /* ^ */ && d[q + 1] === 0x6B /* k */) {
         const lineEnd = d.indexOf(0x0D, q);
         const params = decode(d.subarray(q + 2, lineEnd)).split(',');
@@ -276,6 +278,7 @@
         if (img.name) doc.images[img.name.toUpperCase()] = img;
         else doc.textBitmaps.push(img);   // testo con font di sistema già disegnato
         q = lineEnd + 2 + clen;
+        skipW4();
       }
     }
     const winTexts = doc.items.filter(isWinText);
@@ -353,10 +356,9 @@
       }
     }
     if (used.length) {
-      parts.push(encode('^W4\r\n'));
       for (const img of used) {
         const comp = img.comp || await deflate(img.bits);
-        const head = '^k' + [img.px, img.py, img.bw, img.bh, img.ppmX, img.ppmY, fmt(comp.length, 8),
+        const head = '^W4\r\n^k' + [img.px, img.py, img.bw, img.bh, img.ppmX, img.ppmY, fmt(comp.length, 8),
           img.srcW, img.srcH, img.name, img.p10 ?? 1, img.p11 ?? 0].join(',') + '\r\n';
         parts.push(encode(head), comp);
       }
@@ -400,7 +402,22 @@
     return (doc.orient === 1 || doc.orient === 3) ? { W: l, H: w } : { W: w, H: l };
   }
 
-  const LM1 = { isWinText, isUserFontText, parse, serialize, newDocument, displaySize, imageKey, serializeObject, parseObject, encode, decode, fmt, newId, inflate, deflate };
+  // ---------- dati operatore ----------
+  // Con indice:   |*#LLoNNdescrizione\   (LL lunghezza, o opzioni in hex, NN identificatore)
+  // Senza indice: |*LLodescrizione\
+  // Opzioni: 1 = solo numeri, 2 = lunghezza obbligatoria, 8 = dato obbligatorio;
+  // C = da penna ottica, F = da calcolatore. Il campo finisce con "\" oppure prima di "|" o a fine riga.
+  const OPER_RE = /\|\*(?:#(\d\d)([0-9A-F])(\d\d)|(\d\d)([0-9A-F]))([^\\|\r\n]*)(\\?)/g;
+  function operField(m) {
+    const index = m[1] !== undefined ? m[3] : null;
+    return { index, len: +(m[1] ?? m[4]), opt: m[2] ?? m[5], desc: m[6], end: m[7], key: index !== null ? '#' + index : m[6] };
+  }
+  const operFields = text => [...text.matchAll(OPER_RE)].map(operField);
+  const operString = f => '|*' + (f.index !== null ? '#' : '') + fmt(f.len, 2) + f.opt + (f.index ?? '') + f.desc + f.end;
+  // fn(campo) restituisce il campo modificato, o null per lasciarlo com'è
+  const mapOper = (text, fn) => text.replace(OPER_RE, (...m) => { const f = fn(operField(m)); return f ? operString(f) : m[0]; });
+
+  const LM1 = { OPER_RE, operField, operFields, operString, mapOper, isWinText, isUserFontText, parse, serialize, newDocument, displaySize, imageKey, serializeObject, parseObject, encode, decode, fmt, newId, inflate, deflate };
   if (typeof module !== 'undefined' && module.exports) module.exports = LM1;
   else root.LM1 = LM1;
 })(typeof self !== 'undefined' ? self : this);

@@ -52,7 +52,7 @@ node web/test/roundtrip.js web/test      # oppure una cartella con le proprie et
 | 0x150 | u16 checksum = somma a 16 bit di tutti gli altri byte del file |
 | 0x153 | facoltativo: `DATACOD.COD,04402,` + tabella codifiche data (conservata così com'è) |
 | … | comandi CSE in ASCII separati da CR LF (Windows-1252 o UTF-8), poi `0x04` |
-| … | facoltativo: `^W4\r\n` e, per ogni logo, `^k…\r\n` + bitmap 1 bit compressa zlib |
+| … | facoltativo, per ogni logo: `^W4\r\n` + `^k…\r\n` + bitmap 1 bit compressa zlib (`^W4` si ripete davanti a ogni immagine) |
 
 Le coordinate sono in 0,1 mm, con l'origine al centro dell'etichetta e la Y verso l'alto.
 
@@ -98,7 +98,11 @@ Dati automatici dentro il testo:
 | `\|#06` `\|#07` `\|#08` | giorno, mese, anno (2 cifre) |
 | `\|#60` `\|#61` `\|#62` | giorno, mese, anno di scadenza |
 | `\|#69NNNN` | la scadenza è a NNNN giorni (es. `\|#690540` = 540 giorni) |
-| `\|*LLx descrizione\` | dato operatore lungo LL caratteri |
+| `\|*#LLoNNdescrizione\` | dato operatore: `LL` lunghezza, `o` opzioni, `NN` identificatore (lo stesso `NN` in più testi è lo stesso dato) |
+| `\|*LLodescrizione\` | dato operatore, forma vecchia senza identificatore |
+
+Opzioni dei dati operatore (cifra esadecimale, somma di): 1 = solo numeri, 2 = lunghezza obbligatoria, 8 = dato
+obbligatorio; `C` = da penna ottica, `F` = da calcolatore. Il `\` finale serve solo se sulla riga segue altro.
 
 Ad esempio `|#06|#02|#07|#0220|#08` dà `20/11/2026`: il "20" dopo `|#02` è testo fisso.
 

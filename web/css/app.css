@@ -161,3 +161,7 @@ body.dropping .dropzone { display: grid; }
 .touser { width: 100%; margin-bottom: 10px; }
 .field input[type=range] { width: 100%; min-width: 0; margin: 0; }
 .row2 > * { min-width: 0; }
+.oper { margin-bottom: 10px; }
+.oper .field { margin-bottom: 2px; }
+.oper > small { color: #b3261e; font-size: 11px; }
+.oper details.cse { margin-top: 4px; }

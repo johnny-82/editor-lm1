@@ -28,7 +28,8 @@
     colors: true,
     date: new Date(),
     sep: '/',
-    operator: {},
+    operator: {},     // valori di prova dei dati operatore
+    operOpen: null,   // campo operatore con le impostazioni aperte
     boxes: new Map(),
     undo: [], redo: [],
     dirty: false,
@@ -125,7 +126,7 @@
       state.sel.clear();
       state.undo = []; state.redo = [];
       state.dirty = false;
-      state.operator = {};
+      state.operator = {}; state.operOpen = null;
       fitZoom();
       refreshAll();
       const raw = doc.items.filter(i => i.type === 'raw').length;
@@ -141,7 +142,7 @@
     state.doc = LM1.newDocument(50, 80, 3);
     state.fileName = 'nuova.LM1';
     state.fileHandle = null;
-    state.sel.clear(); state.undo = []; state.redo = []; state.dirty = false;
+    state.sel.clear(); state.undo = []; state.redo = []; state.dirty = false; state.operator = {}; state.operOpen = null;
     fitZoom();
     refreshAll();
   }
@@ -642,7 +643,7 @@
 
   const TYPE_LABEL = { text: 'Testo', line: 'Linea', image: 'Immagine', barcode: 'Barcode', raw: 'Sequenza' };
   function itemLabel(it) {
-    if (it.type === 'text') return it.text.split('\n')[0].replace(/\|#(\d\d)(\d{4})?/g, (m, c) => '‹' + (Render.AUTO_CODES[c]?.label.split(' (')[0] || '#' + c) + '›').slice(0, 40) || '(vuoto)';
+    if (it.type === 'text') return it.text.split('\n')[0].replace(LM1.OPER_RE, (...m) => '‹' + LM1.operField(m).desc + '›').replace(/\|#(\d\d)(\d{4})?/g, (m, c) => '‹' + (Render.AUTO_CODES[c]?.label.split(' (')[0] || '#' + c) + '›').slice(0, 40) || '(vuoto)';
     if (it.type === 'line') return it.x1 === it.x2 ? 'Linea verticale' : it.y1 === it.y2 ? 'Linea orizzontale' : 'Riquadro';
     if (it.type === 'image') return it.path.split(/[\\/]/).pop();
     if (it.type === 'barcode') return it.data;
@@ -745,11 +746,23 @@
         if (!ins) return;
         insertIntoTextarea(ta, ins);
       });
-      const operBtn = el('button', { type: 'button', onclick: () => {
-        const desc = prompt('Descrizione del dato operatore (es. LOTTO):', 'LOTTO'); if (!desc) return;
-        const len = prompt('Lunghezza massima (caratteri):', '10'); if (len === null) return;
-        insertIntoTextarea(ta, '|*' + String(Math.min(99, parseInt(len, 10) || 10)).padStart(2, '0') + '0' + desc + '\\');
-      } }, '+ Dato operatore');
+      const operSel = el('select', {},
+        el('option', { value: '' }, '+ Dato operatore…'),
+        [...operFieldMap().values()].map(f => el('option', { value: f.key }, f.desc || f.key)),
+        el('option', { value: '\n' }, 'Nuovo campo…'));
+      operSel.addEventListener('change', () => {
+        const key = operSel.value;
+        operSel.value = '';
+        let f = operFieldMap().get(key);
+        if (key === '\n') {
+          const desc = cleanDesc(prompt('Descrizione del dato operatore (es. LOTTO):', 'LOTTO')); if (!desc) return;
+          const len = prompt('Lunghezza massima (caratteri):', '10'); if (len === null) return;
+          f = newOperField(desc, len);
+          if (!f) return;
+          state.operOpen = f.key;
+        }
+        if (f) insertIntoTextarea(ta, LM1.operString(Object.assign({}, f, { end: '\\' })));
+      });
       const st = Render.styleOf(it);
       const win = it.flags[1] === '5';
       const setStyle = (k, v) => change(() => { const n = Object.assign({}, st, { [k]: v }); if (!win) n.underline = false; it.font = 1 + (n.bold ? 1 : 0) + (n.italic ? 2 : 0) + (n.underline ? 4 : 0); renderProps(); });
@@ -776,7 +789,7 @@
       comp.addEventListener('change', () => setFlag(4, comp.value));
       append(box,
         field('Testo', ta, 'Invio = nuova riga. I campi |#.. sono dati automatici (blu), |*.. dati operatore (rossi).'),
-        el('div', { class: 'row2' }, autoSel, operBtn),
+        el('div', { class: 'row2' }, autoSel, operSel),
         posFields(),
         field('Font', fontKind),
         win ? field('Nome del font', fontName, installed ? 'La stampante riceve il testo già disegnato come immagine (come fa Easycode32).' : '⚠ Font non installato su questo PC: verrebbe usato Arial.') : null,
@@ -1079,19 +1092,83 @@
     if (s) s.scrollIntoView({ block: 'nearest' });
   }
 
+  // ---- dati operatore ----
+  const operText = it => (it.type === 'text' ? it.text : it.type === 'barcode' ? it.data : '');
+  // campi dell'etichetta, uno per identificatore (o per descrizione, se senza indice)
+  function operFieldMap() {
+    const map = new Map();
+    for (const it of state.doc.items) for (const f of LM1.operFields(operText(it))) if (!map.has(f.key)) map.set(f.key, f);
+    return new Map([...map].sort(([a], [b]) => (a < b ? -1 : 1)));
+  }
+  const cleanDesc = s => (s || '').replace(/[\\|\r\n]/g, '').trim();
+  const cleanLen = v => Math.max(1, Math.min(99, parseInt(v, 10) || 10));
+
+  // Nuovo campo, nella forma (con o senza indice) già usata dall'etichetta
+  function newOperField(desc, len) {
+    const all = [...operFieldMap().values()];
+    const f = { index: null, len: cleanLen(len), opt: '0', desc, end: '\\', key: desc };
+    if (all.length && all.every(x => x.index === null)) {
+      const same = all.find(x => x.key === desc);
+      return same || f;
+    }
+    const used = new Set(all.map(x => x.index));
+    let n = 0;
+    while (used.has(String(n).padStart(2, '0'))) n++;
+    if (n > 99) { toast('Identificatori dei dati operatore esauriti (00–99)', 'err'); return null; }
+    f.index = String(n).padStart(2, '0');
+    f.key = '#' + f.index;
+    return f;
+  }
+
+  // Modifica un campo in tutti i testi e barcode in cui compare
+  function editOper(key, patch) {
+    change(() => {
+      for (const it of state.doc.items) {
+        const prop = it.type === 'text' ? 'text' : it.type === 'barcode' ? 'data' : null;
+        if (prop) it[prop] = LM1.mapOper(it[prop], f => (f.key === key ? Object.assign(f, patch) : null));
+      }
+      if (patch.desc !== undefined && !key.startsWith('#')) { // senza indice la chiave è la descrizione
+        if (key in state.operator) { state.operator[patch.desc] = state.operator[key]; delete state.operator[key]; }
+        if (state.operOpen === key) state.operOpen = patch.desc;
+      }
+    });
+    renderProps();
+  }
+
+  // Problemi del valore di prova rispetto alle opzioni del campo
+  function operProblem(f, v) {
+    const bits = /[0-9AB]/.test(f.opt) ? parseInt(f.opt, 16) : 0;
+    if (!v) return bits & 8 ? 'Dato obbligatorio' : '';
+    if (bits & 1 && /\D/.test(v)) return 'Solo numeri';
+    if (bits & 2 && v.length !== f.len) return `Servono ${f.len} caratteri (ora ${v.length})`;
+    return '';
+  }
+
   function renderOperator() {
     const box = $('#operator');
     box.innerHTML = '';
-    const fields = new Map();
-    for (const it of state.doc.items) {
-      const txt = it.type === 'text' ? it.text : it.type === 'barcode' ? it.data : '';
-      for (const line of txt.split('\n')) for (const sg of Render.tokenize(line)) if (sg.kind === 'oper') fields.set(sg.desc, sg.len);
-    }
+    const fields = operFieldMap();
     if (!fields.size) { append(box, el('p', { class: 'empty' }, 'Nessun dato operatore in questa etichetta.')); return; }
-    for (const [desc, len] of fields) {
-      const i = el('input', { type: 'text', maxlength: len, value: state.operator[desc] || '', placeholder: `${len} caratteri` });
-      i.addEventListener('input', () => { state.operator[desc] = i.value; draw(); });
-      append(box, field(desc, i));
+    for (const f of fields.values()) {
+      const i = el('input', { type: 'text', maxlength: f.len, value: state.operator[f.key] || '', placeholder: `${f.len} caratteri` });
+      const hint = el('small', {}, operProblem(f, i.value));
+      i.addEventListener('input', () => { state.operator[f.key] = i.value; hint.textContent = operProblem(f, i.value); draw(); });
+      const desc = el('input', { type: 'text', value: f.desc, spellcheck: 'false' });
+      desc.addEventListener('change', () => {
+        const d = cleanDesc(desc.value);
+        if (!d) { desc.value = f.desc; return; }
+        if (f.index === null && d !== f.desc && fields.has(d)) { desc.value = f.desc; toast('Esiste già un dato operatore con questo nome', 'err'); return; }
+        editOper(f.key, { desc: d });
+      });
+      const special = { C: 'Dato letto da penna ottica', F: 'Dato inviato da calcolatore' }[f.opt];
+      const bits = parseInt(f.opt, 16);
+      const opt = (label, bit) => check(label, !!(bits & bit), v => editOper(f.key, { opt: (v ? bits | bit : bits & ~bit).toString(16).toUpperCase() }));
+      const det = el('details', { class: 'cse', open: state.operOpen === f.key },
+        el('summary', {}, 'Impostazioni del campo' + (f.index !== null ? ` · identificatore ${f.index}` : '')),
+        el('div', { class: 'row2' }, field('Descrizione', desc), field('Lunghezza', numInput(f.len, v => editOper(f.key, { len: cleanLen(v) }), 1, 1))),
+        special ? el('p', { class: 'empty' }, special) : [opt('Solo numeri', 1), opt('Lunghezza obbligatoria', 2), opt('Dato obbligatorio', 8)]);
+      det.addEventListener('toggle', () => { if (det.open) state.operOpen = f.key; else if (state.operOpen === f.key) state.operOpen = null; });
+      append(box, el('div', { class: 'oper' }, field(f.desc || f.key, i), hint, det));
     }
   }
 
@@ -1113,6 +1190,14 @@
     if (raw.length) w.push(raw.length + ' sequenze non interpretate (conservate invariate).');
     for (const it of d.items) if (it.type === 'image' && !d.images[LM1.imageKey(it.path)]) w.push('Immagine senza bitmap incorporata: ' + it.path.split(/[\\/]/).pop());
     for (const it of d.items) if (it.type === 'text') for (const l of it.text.split('\n')) for (const sg of Render.tokenize(l)) if (sg.kind === 'auto' && !Render.AUTO_CODES[sg.code]) w.push(`Dato automatico #${sg.code} non ancora decodificato: anteprima approssimata.`);
+    const opers = d.items.flatMap(it => LM1.operFields(operText(it)));
+    const byKey = new Map();
+    for (const f of opers) {
+      const sig = [f.len, f.opt, f.desc].join(), first = byKey.get(f.key);
+      if (!first) byKey.set(f.key, sig);
+      else if (first !== sig) w.push(`Il dato operatore "${f.desc}"${f.index !== null ? ` (identificatore ${f.index})` : ''} compare più volte con impostazioni diverse.`);
+    }
+    if (opers.some(f => f.index !== null) && opers.some(f => f.index === null)) w.push('Dati operatore con e senza identificatore nella stessa etichetta: Easycode32 ne usa un tipo alla volta.');
     for (const it of d.items) if (LM1.isWinText(it)) {
       if (/\|[#*]/.test(it.text)) w.push(`"${itemLabel(it)}": con un font di sistema i dati automatici/operatore vengono stampati con il valore del momento del salvataggio.`);
       if (!fontAvailable(it.winFont)) w.push(`Font "${it.winFont}" non installato su questo PC: anteprima e stampa userebbero Arial.`);

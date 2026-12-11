@@ -41,10 +41,16 @@
   const mm = d => String(d.getMonth() + 1).padStart(2, '0');
   const yy = d => String(d.getFullYear() % 100).padStart(2, '0');
 
+  function operAt(line, i) {
+    const re = new RegExp(LM1.OPER_RE.source, 'y');
+    re.lastIndex = i;
+    return re.exec(line);
+  }
+
   // Scompone una riga di testo in segmenti {t, kind}
   function tokenize(line) {
     const segs = [];
-    let i = 0, lit = '';
+    let i = 0, lit = '', oper;
     const flush = () => { if (lit) segs.push({ t: lit, kind: 'fixed' }); lit = ''; };
     while (i < line.length) {
       if (line[i] === '|' && line[i + 1] === '#' && /^\d\d/.test(line.substr(i + 2, 2))) {
@@ -55,14 +61,10 @@
         const def = AUTO_CODES[code];
         if (def && def.param) { seg.param = line.substr(i, def.param); i += def.param; }
         segs.push(seg);
-      } else if (line[i] === '|' && line[i + 1] === '*' && /^\d{3}/.test(line.substr(i + 2, 3))) {
+      } else if (line[i] === '|' && line[i + 1] === '*' && (oper = operAt(line, i))) {
         flush();
-        const len = parseInt(line.substr(i + 2, 2), 10);
-        let j = i + 5, desc = '';
-        while (j < line.length && line[j] !== '\\' && line[j] !== '|') desc += line[j++];
-        if (line[j] === '\\') j++;
-        segs.push({ kind: 'oper', len, desc });
-        i = j;
+        segs.push(Object.assign({ kind: 'oper' }, LM1.operField(oper)));
+        i += oper[0].length;
       } else {
         lit += line[i++];
       }
@@ -84,7 +86,7 @@
         return { kind: 'auto', t: def ? def.fn(ctx) : '[#' + s.code + ']' };
       }
       if (s.kind === 'oper') {
-        const v = ctx.operator && ctx.operator[s.desc];
+        const v = ctx.operator && ctx.operator[s.key];
         return { kind: 'oper', t: v !== undefined && v !== '' ? v : (s.desc ? '‹' + s.desc + '›' : '_'.repeat(s.len || 3)) };
       }
       return s;
