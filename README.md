@@ -14,9 +14,11 @@ Le etichette e i font restano sul PC: non vengono mai inviati al server.
   alla selezione, oppure trascina un riquadro di selezione. Con la maniglia arancione
   ridimensioni linee, riquadri e immagini. Le frecce spostano di 0,1 mm (con Shift di 1 mm).
 - **Sfumature**: per ogni immagine caricata si sceglie la resa (soglia, diffusione Atkinson o Floyd–Steinberg,
-  retino ordinato), il punto 1×1 o 2×2, luminosità e contrasto. I colori diventano toni di grigio. Nel file restano
+  retino ordinato), il punto 1×1 o 2×2, luminosità, contrasto e compensazione. I colori diventano toni di grigio. Nel file restano
   solo i punti: per ridimensionare bene dopo la riapertura va ricaricata l'immagine originale.
-  `web/test/prova_sfumature/` contiene un'etichetta di prova per scegliere la resa sulla propria stampante.
+  La compensazione alleggerisce i toni scuri, che in stampa tendono a chiudersi in nero.
+  Etichette di prova per la propria stampante: `web/test/prova_sfumature/` per scegliere la resa,
+  `web/test/prova_compensazione/` per scegliere la compensazione.
 - **Inserisci**: testo, linee, riquadri, immagini (PNG/JPG, convertite in bianco e nero a 12 punti/mm),
   dati automatici (data, scadenza +N giorni) e dati operatore.
 - **Più pagine**: con «+ Pagina» l'etichetta diventa Multitesto (fino a 4 pagine, per le stampanti Swing) e si salva

@@ -11,7 +11,8 @@
     bayer: 'Retino ordinato (sfondi)',
   };
   // dot: lato in punti di stampa del punto del retino (1 oppure 2)
-  const DEFAULTS = { mode: 'soglia', threshold: 128, bright: 0, contrast: 0, dot: 1 };
+  // gain: compensazione dell'ingrossamento del punto, 0..100 (non vale per la soglia)
+  const DEFAULTS = { mode: 'soglia', threshold: 128, bright: 0, contrast: 0, dot: 1, gain: 0 };
 
   // [dx, dy, peso]; Atkinson distribuisce solo 6/8 dell'errore: più contrasto, meno impasto
   const KERNELS = {
@@ -46,6 +47,13 @@
     return Math.max(0, Math.min(255, (v - 128) * f + 128 + bright * 1.28));
   }
 
+  // In stampa i punti si allargano e i toni scuri si chiudono in nero: si riduce la copertura d a d·(1 − g·d),
+  // che lascia quasi intatti i toni chiari. Con gain 100 il tono più scuro arriva al 50% di punti neri.
+  function compensate(v, gain) {
+    const d = 1 - v / 255;
+    return 255 * (1 - d * (1 - d * gain / 200));
+  }
+
   /** Luminanza w×h -> Uint8Array w×h con 1 = punto nero. */
   function toDots(lum, w, h, opts) {
     const o = Object.assign({}, DEFAULTS, opts);
@@ -65,7 +73,7 @@
         for (let xx = x * d; xx < Math.min(w, x * d + d); xx++) { sum += gray[yy * w + xx]; n++; }
       const v = sum / n;
       // quasi bianco e quasi nero diventano pieni: niente puntini sparsi sul fondo delle foto JPG
-      cell[y * cw + x] = v >= 250 ? 255 : v <= 5 ? 0 : v;
+      cell[y * cw + x] = v >= 250 ? 255 : v <= 5 ? 0 : compensate(v, o.gain);
     }
     const on = o.mode === 'bayer' ? ordered(cell, cw, ch) : diffuse(cell, cw, ch, KERNELS[o.mode] || KERNELS.atkinson);
     if (d === 1) return on;

@@ -15,4 +15,13 @@ for (let y = 0; y < 30; y += 2) for (let x = 0; x < 30; x += 2) assert(on[y * 31
 assert(cover(128, { mode: 'floyd', bright: 40 }) < cover(128, { mode: 'floyd' }));
 assert(cover(80, { mode: 'floyd', contrast: 50 }) > cover(80, { mode: 'floyd' }));
 assert.equal(cover(127, { mode: 'soglia' }), 1); assert.equal(cover(128, {}), 0);
+// compensazione: toni scuri alleggeriti, chiari quasi invariati, bianco e nero pieni intatti, scala sempre crescente
+for (const mode of ['floyd', 'bayer']) for (const dot of [1, 2]) {
+  const c = (v, gain) => cover(v, { mode, dot, gain });
+  assert(Math.abs(c(64, 100) - 0.47) < 0.03, `compensazione ${mode} ${dot}: ${c(64, 100)}`);
+  assert(c(230, 0) - c(230, 100) < 0.03);
+  assert.equal(c(0, 100), 1); assert.equal(c(255, 100), 0);
+  for (let v = 20, p = 2; v < 250; v += 20) { const k = c(v, 100); assert(k <= p + 0.01, `non monotona ${mode} ${v}`); p = k; }
+}
+assert.equal(cover(127, { mode: 'soglia', gain: 100 }), 1);
 console.log('retinatura OK');

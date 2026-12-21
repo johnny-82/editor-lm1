@@ -775,12 +775,12 @@
     }
   }
 
-  // campi "Resa" di un'immagine: modalità, soglia o grandezza del punto, luminosità, contrasto
+  // campi "Resa" di un'immagine: modalità, soglia o grandezza del punto, luminosità, contrasto, compensazione
   function halftoneFields(img) {
     const ht = htOf(img);
     const set = (k, v) => change(() => { img.ht = Object.assign(htOf(img), { [k]: v }); img.dirty = true; });
-    const slider = (label, k, min, max) => {
-      const i = el('input', { type: 'range', min, max, value: ht[k], title: 'Doppio clic: valore iniziale' });
+    const slider = (label, k, min, max, hint = '') => {
+      const i = el('input', { type: 'range', min, max, value: ht[k], title: hint + 'Doppio clic: valore iniziale' });
       i.addEventListener('change', () => set(k, +i.value));
       i.addEventListener('dblclick', () => { i.value = Dither.DEFAULTS[k]; set(k, Dither.DEFAULTS[k]); });
       return field(label, i);
@@ -793,6 +793,8 @@
         ? slider('Soglia bianco/nero', 'threshold', 20, 235)
         : field('Punto del retino', seg([[1, '1×1 (fine)'], [2, '2×2 (robusto)']], ht.dot, v => { set('dot', v); renderProps(); })),
       el('div', { class: 'row2' }, slider('Luminosità', 'bright', -100, 100), slider('Contrasto', 'contrast', -100, 100)),
+      ht.mode === 'soglia' ? null
+        : slider('Compensazione stampa', 'gain', 0, 100, 'Schiarisce i toni scuri, che in stampa si chiudono in nero. A video l\'immagine appare più chiara. '),
     ];
   }
 
